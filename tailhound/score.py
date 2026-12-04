@@ -37,15 +37,16 @@ def score_token(*, liquidity_usd: float | None = None, fdv_usd: float | None = N
                 pool_age_hours: float | None = None, price_impact_pct: float | None = None,
                 top10_pct: float | None = None, whales_above_1pct: int | None = None,
                 mint_authority: str | None = "unknown", freeze_authority: str | None = "unknown",
-                transfer_fee: bool = False, holders_unknown: bool = False) -> Verdict:
+                transfer_fee: bool = False, holders_unknown: bool = False,
+                exit_unknown: bool = False) -> Verdict:
     """Combine DEX liquidity, market data and on-chain facts into one score."""
     s = MAX
     reasons: list[str] = []
 
     # --- liquidity depth -----------------------------------------------------
-    if liquidity_usd is None:
-        s -= 12
-        reasons.append("-12 liquidity unknown")
+    if liquidity_usd is None or liquidity_usd <= 0:
+        s -= 45
+        reasons.append("-45 liquidity unknown/zero (no measurable pool)")
     elif liquidity_usd < 5_000:
         s -= 45
         reasons.append(f"-45 liquidity ${liquidity_usd:,.0f} (<$5k = exit trap)")
@@ -69,7 +70,10 @@ def score_token(*, liquidity_usd: float | None = None, fdv_usd: float | None = N
             reasons.append(f"-15 churn {ratio:.1f}x (wash-trade profile)")
 
     # --- price impact on a real route ---------------------------------------
-    if price_impact_pct is not None:
+    if exit_unknown and price_impact_pct is None:
+        s -= 20
+        reasons.append("-20 exit depth unmeasurable (no route / no price)")
+    elif price_impact_pct is not None:
         if price_impact_pct > 5:
             s -= 25
             reasons.append(f"-25 price impact {price_impact_pct:.2f}% on small size")
@@ -132,6 +136,7 @@ def score_token(*, liquidity_usd: float | None = None, fdv_usd: float | None = N
                             "price_change_24h_pct": price_change_24h_pct,
                             "pool_age_hours": pool_age_hours,
                             "price_impact_pct": price_impact_pct,
+                            "exit_measurable": (price_impact_pct is not None),
                             "top10_pct": top10_pct,
                             "mint_authority": mint_authority,
                             "freeze_authority": freeze_authority,

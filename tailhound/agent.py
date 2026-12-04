@@ -58,6 +58,10 @@ class Policy:
     def decide(self, verdict: Verdict) -> Decision:
         m = verdict.metrics
         blockers: list[str] = []
+        if m.get("exit_measurable") is False:
+            return Decision("BLOCKED", 0.0,
+                            "hard stop: exit depth not measurable (no route/price)",
+                            blockers=["unmeasurable exit"])
         if verdict.band == "AVOID":
             return Decision("IGNORE", 0.0,
                             f"score {verdict.score}: " + "; ".join(verdict.reasons[:3]), blockers=blockers)
@@ -88,8 +92,10 @@ class Agent:
             min_score=float(os.getenv("AGENT_MIN_SCORE", "60")))
 
     # ------------------------------------------------------------------ tools
-    def tool_depth(self, mint: str, size_usd: float = 100.0) -> dict:
-        return self.jupiter.depth(mint, size_usd=size_usd)
+    def tool_depth(self, mint: str, size_usd: float = 100.0,
+                   price_usd: float | None = None, decimals: int | None = None) -> dict:
+        return self.jupiter.depth(mint, size_usd=size_usd,
+                                  price_usd=price_usd, decimals=decimals)
 
     def tool_onchain(self, mint: str) -> dict:
         out: dict[str, Any] = {}

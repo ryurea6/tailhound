@@ -105,8 +105,10 @@ tests/                 7 tests, no network required
 ## Design decisions worth defending
 
 - **Honest exit depth.** Instead of trusting a `liquidity` number, TailHound asks Jupiter to route
-  an actual sell of a fixed USD size and scores the reported `priceImpactPct`. A pool can advertise
-  $90k of liquidity and still be a trap.
+  an actual **$100** sell — sized from the token's own price and decimals — and scores the reported
+  `priceImpactPct`. A pool can advertise $90k of liquidity and still be a trap, and a token with no
+  route at all is blocked instead of guessed at. (This sizing was the first bug found in self-review:
+  see [CHANGELOG.md](CHANGELOG.md).)
 - **Stateless, dependency-light.** Only `requests`. No SDK, no database, no build step — the whole
   thing runs on a $4 VPS and can be cron'd every minute.
 - **Decision-first, price-never.** The tool deliberately does not predict prices. It screens for

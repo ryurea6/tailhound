@@ -16,6 +16,19 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 
 
+def exit_probe_amount(size_usd: float, price_usd: float, decimals: int) -> int:
+    """Base units of `token` worth `size_usd` at `price_usd`.
+
+    Raises ValueError when the price is unknown: guessing a size produces a
+    meaningless price-impact reading, which is worse than reporting "unknown".
+    """
+    if not price_usd or price_usd <= 0:
+        raise ValueError("price_usd required to size an exit probe")
+    if decimals is None or decimals < 0:
+        raise ValueError("token decimals required to size an exit probe")
+    return max(1, int(size_usd / price_usd * (10 ** int(decimals))))
+
+
 class Jupiter:
     def __init__(self, timeout: int = 25) -> None:
         self.timeout = timeout
@@ -33,14 +46,20 @@ class Jupiter:
         return r.json()
 
     def depth(self, token_mint: str, *, size_usd: float = 100.0,
-              sol_price_usd: float = 200.0, slippage_bps: int = 100) -> dict:
+              price_usd: float | None = None, decimals: int | None = None,
+              slippage_bps: int = 100) -> dict:
         """Sell `size_usd` worth of the token back to SOL and report real impact.
 
         This is the cheapest honest way to ask "can I get out?" for a long-tail
-        token — it uses live routes instead of trusting reported liquidity.
+        token — it uses live routes instead of trusting reported liquidity. The
+        sell is sized from the token's own price and decimals, never from a
+        hardcoded SOL price (that bug sold ~$1 instead of $100).
         """
-        lamports = int(size_usd / max(sol_price_usd, 1e-9) * 1e9)
-        q = self.quote(token_mint, SOL_MINT, max(lamports, 1), slippage_bps)
+        try:
+            amount = exit_probe_amount(size_usd, price_usd, decimals)  # type: ignore[arg-type]
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        q = self.quote(token_mint, SOL_MINT, amount, slippage_bps)
         if "error" in q:
             return {"ok": False, "error": q["error"]}
         impact = q.get("priceImpactPct")
@@ -49,6 +68,7 @@ class Jupiter:
         except (TypeError, ValueError):
             impact = None
         return {"ok": True, "price_impact_pct": impact,
+                "probe_usd": size_usd, "probe_amount": amount,
                 "route": [p["swapInfo"]["label"] for p in q.get("routePlan", [])],
                 "out_amount": q.get("outAmount"),
                 "slippage_bps": q.get("slippageBps")}

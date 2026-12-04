@@ -61,14 +61,16 @@ def pool_to_candidate(pool: dict) -> dict | None:
 def enrich(cand: dict, agent: Agent, jup: Jupiter, chain: SolanaClient,
            probe_usd: float = 100.0) -> dict:
     """Add live exit-depth + on-chain facts to a candidate."""
-    depth = {}
-    try:
-        depth = jup.depth(cand["mint"], size_usd=probe_usd)
-    except Exception as e:                                   # noqa: BLE001
-        depth = {"ok": False, "error": str(e)}
     onchain = agent.tool_onchain(cand["mint"])
     mint = onchain.get("mint") or {}
     conc = onchain.get("concentration") or {}
+
+    depth: dict = {}
+    try:
+        depth = jup.depth(cand["mint"], size_usd=probe_usd,
+                          price_usd=cand.get("price_usd"), decimals=mint.get("decimals"))
+    except Exception as e:                                   # noqa: BLE001
+        depth = {"ok": False, "error": str(e)}
     cand["depth"] = depth
     cand["onchain"] = {"mint_authority": mint.get("mint_authority"),
                        "freeze_authority": mint.get("freeze_authority"),
@@ -96,6 +98,7 @@ def verdict_for(cand: dict) -> dict:
         freeze_authority=oc.get("freeze_authority"),
         transfer_fee=bool(oc.get("transfer_fee")),
         holders_unknown=conc.get("top10_pct") is None,
+        exit_unknown=not (d.get("ok") and d.get("price_impact_pct") is not None),
     )
     return v.to_dict()
 
@@ -103,9 +106,10 @@ def verdict_for(cand: dict) -> dict:
 def hunt(*, pages: int = 1, limit: int = 12, probe_usd: float = 100.0,
          network: str = "solana", min_liquidity: float = 0.0, source: str = "new",
          jup: Jupiter | None = None, chain: SolanaClient | None = None,
-         agent: Agent | None = None, verbose: bool = True) -> list[dict]:
+         agent: Agent | None = None, gecko: GeckoClient | None = None,
+         verbose: bool = True) -> list[dict]:
     """Discover new Solana pools, enrich them, score them, let the agent decide."""
-    gecko = GeckoClient()
+    gecko = gecko or GeckoClient()
     chain = chain or SolanaClient()
     jup = jup or Jupiter()
     agent = agent or Agent(chain=chain, jupiter=jup)
@@ -125,10 +129,10 @@ def hunt(*, pages: int = 1, limit: int = 12, probe_usd: float = 100.0,
             continue
         seen.add(c["mint"])
         rows.append(c)
-        if len(rows) >= limit:
-            break
 
+    # pick the most liquid candidates BEFORE truncating to `limit`
     rows.sort(key=lambda c: c.get("liquidity_usd") or 0, reverse=True)
+    rows = rows[:limit]
     out: list[dict] = []
     for i, c in enumerate(rows, 1):
         try:

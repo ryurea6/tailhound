@@ -62,8 +62,8 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 fresh = time.time() - STATE["updated"] > REFRESH and not STATE["running"]
                 rows, updated, err, running = STATE["rows"], STATE["updated"], STATE["error"], STATE["running"]
-            if fresh:
-                _scan()
+            if fresh and not running:
+                threading.Thread(target=_scan, daemon=True).start()
             self._json({"updated": updated, "running": running, "error": err,
                         "count": len(rows), "candidates": rows})
         elif self.path.startswith("/api/health"):

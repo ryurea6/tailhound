@@ -64,7 +64,7 @@ def cmd_scan(a: argparse.Namespace) -> int:
         print(json.dumps(rows, indent=1)[:5000])
     if a.notify:
         for c in rows[:a.notify_limit]:
-            send(c, dry_run=a.notify_dry_run)
+            send(c, dry_run=not a.notify_live)
     return 0
 
 
@@ -135,7 +135,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", type=str, default=None)
     s.add_argument("--notify", action="store_true")
     s.add_argument("--notify-limit", type=int, default=3)
-    s.add_argument("--notify-dry-run", action="store_true", default=True)
+    s.add_argument("--notify-live", action="store_true",
+                   help="actually send alerts (default is dry-run)")
     s.set_defaults(fn=cmd_scan)
 
     i = sub.add_parser("inspect", help="deep-dive a single mint")
