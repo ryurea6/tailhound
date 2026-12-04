@@ -114,6 +114,13 @@ tests/                 7 tests, no network required
 - **Dry-run everywhere.** Alerts print to stdout unless you configure a channel; swap
   transactions are built but never signed or broadcast by the CLI.
 
+## Known limitation (stated, not hidden)
+
+`getTokenLargestAccounts` is hard-throttled on public Solana RPC — holder concentration is therefore
+best-effort: results are cached per mint, and when the call is impossible the scorer **says so**
+(`-8 holder distribution unavailable`) instead of inventing a number. Point `SOLANA_RPC` at a paid
+endpoint (Helius/QuickNode) and the same code returns full top-1/top-10 numbers.
+
 ## Roadmap
 
 - [ ] Holder-cohort tracking (who accumulates after the agent flags a token)
