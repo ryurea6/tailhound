@@ -1,0 +1,89 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+* { box-sizing:border-box; margin:0; }
+body { background:#05070a; font-family: ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+.slide { width:1920px; height:1080px; padding:90px 110px; color:#e6edf3; position:relative;
+         background:radial-gradient(1200px 700px at 15% -10%, #142433 0%, #05070a 55%); overflow:hidden; }
+.slide + .slide { border-top:1px solid #111; }
+h1 { font-size:96px; letter-spacing:-2px; }
+h2 { font-size:60px; letter-spacing:-1px; margin-bottom:26px; }
+.accent { color:#58a6ff; } .green { color:#3fb950; } .amber { color:#d29922; } .red { color:#f85149; }
+.dim { color:#8b98a5; }
+p { font-size:34px; line-height:1.5; color:#c9d4de; max-width:1500px; }
+.big { font-size:150px; font-weight:700; }
+.row { display:flex; gap:40px; margin-top:54px; }
+.card { flex:1; background:#0d141c; border:1px solid #1e2833; border-radius:16px; padding:28px 32px; }
+.card small { color:#8b98a5; font-size:20px; text-transform:uppercase; letter-spacing:2px; }
+.card b { display:block; font-size:52px; margin-top:10px; }
+pre { background:#0a1017; border:1px solid #1e2833; border-radius:14px; padding:30px 34px;
+      font-size:26px; line-height:1.55; color:#c9d4de; margin-top:34px; white-space:pre-wrap; }
+.flow { display:flex; align-items:center; gap:22px; margin-top:56px; font-size:26px; flex-wrap:wrap; }
+.pill { background:#0d141c; border:1px solid #26303c; border-radius:999px; padding:16px 26px; }
+.arrow { color:#58a6ff; font-size:36px; }
+img.shot { width:1700px; border:1px solid #1e2833; border-radius:14px; margin-top:34px; }
+.tag { position:absolute; right:110px; top:96px; font-size:22px; color:#8b98a5; }
+</style></head><body>
+<div class="slide" id="s1">
+  <div class="tag">Long Tail hackathon · CoinGecko API × Superteam</div>
+  <h1 style="margin-top:210px">Tail<span class="accent">Hound</span></h1>
+  <p style="font-size:44px;margin-top:26px;color:#8b98a5">Hunt the long tail of Solana — with an honest answer to one question:<br>
+  <span class="green">can you actually get out?</span></p>
+  <div class="row" style="margin-top:90px;max-width:1400px">
+    <div class="card"><small>tracks</small><b style="font-size:38px">AI Agents · Trading</b></div>
+    <div class="card"><small>stack</small><b style="font-size:38px">CoinGecko · Jupiter · Solana RPC</b></div>
+  </div>
+</div>
+
+<div class="slide" id="s2">
+  <h2>The tail is where the money dies</h2>
+  <div class="row">
+    <div class="card"><small>coins covered</small><b>21,093</b></div>
+    <div class="card"><small>tokens onchain</small><b>51M+</b></div>
+    <div class="card"><small>screeners showing price</small><b class="red">almost all</b></div>
+    <div class="card"><small>screeners showing exit</small><b class="green">this one</b></div>
+  </div>
+  <p style="margin-top:56px">A pool can advertise <span class="accent">$90,000</span> of liquidity and still cost you
+  <span class="red">20%</span> to leave. Liquidity is a claim. <b>Price impact on a real route is a measurement.</b></p>
+</div>
+
+<div class="slide" id="s3">
+  <h2>How it works</h2>
+  <div class="flow">
+    <span class="pill">CoinGecko Onchain<br><span class="dim">new + trending pools</span></span><span class="arrow">→</span>
+    <span class="pill">Jupiter<br><span class="dim">route a $100 sell</span></span><span class="arrow">→</span>
+    <span class="pill">Solana RPC<br><span class="dim">mint · freeze · fees · holders</span></span><span class="arrow">→</span>
+    <span class="pill green">explainable score<br><span class="dim">0-100 + reasons</span></span><span class="arrow">→</span>
+    <span class="pill">agent decision<br><span class="dim">IGNORE / WATCH / PAPER_BUY / BLOCKED</span></span>
+  </div>
+  <pre>Hard rules beat the model: live mint authority, live freeze authority or a transfer-fee
+extension is <span class="red">BLOCKED</span> — no score can override it. The optional LLM only comments.</pre>
+</div>
+
+<div class="slide" id="s4">
+  <h2>Live run <span class="dim" style="font-size:30px">— 7 tokens, real APIs, no mocks</span></h2>
+  <pre>[ 1/7] SPCX       score= 48.0 HIGH_RISK -> BLOCKED    liq=$2,497,102
+[ 2/7] KLED       score= 82.0 WATCH     -> PAPER_BUY  liq=$410,171
+[ 3/7] QI         score= 92.0 WATCH     -> PAPER_BUY  liq=$153,464
+[ 4/7] QEPE       score= 84.0 WATCH     -> PAPER_BUY  liq=$102,554
+[ 5/7] Emmy       score= 72.0 CAUTION   -> PAPER_BUY  liq=$98,435
+[ 6/7] QI         score= 72.0 CAUTION   -> PAPER_BUY  liq=$97,102
+[ 7/7] Jesus      score= 72.0 CAUTION   -> PAPER_BUY  liq=$42,298
+wrote 7 candidates -> /tmp/cands_demo.json</pre>
+</div>
+
+<div class="slide" id="s5">
+  <h2>The dashboard <span class="dim" style="font-size:30px">— zero-dependency server</span></h2>
+  <img class="shot" src="file:///home/ubuntu/projects/tailhound/docs/dashboard.png">
+</div>
+
+<div class="slide" id="s6">
+  <h2>Shipping, not demoing</h2>
+  <p>Every decision is written to an append-only journal <b>before</b> the outcome is known, then
+  marked to market. Alerts are dry-run by default. Swap transactions are built but never signed.</p>
+  <div class="row" style="margin-top:70px">
+    <div class="card"><small>repo</small><b style="font-size:34px">github.com/ryurea6/tailhound</b></div>
+    <div class="card"><small>tests</small><b class="green">7 passed · CI green</b></div>
+    <div class="card"><small>deps</small><b>requests only</b></div>
+  </div>
+  <p style="margin-top:60px" class="dim">Honest about what it cannot measure — and it says so in the score.</p>
+</div>
+</body></html>
