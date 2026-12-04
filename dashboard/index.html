@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TailHound — long-tail Solana radar</title>
+<style>
+  :root { --bg:#0b0f14; --panel:#121820; --line:#1e2833; --txt:#e6edf3; --dim:#8b98a5;
+          --watch:#3fb950; --caution:#d29922; --high:#f0883e; --avoid:#f85149; --accent:#58a6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  header { display:flex; align-items:center; gap:14px; padding:16px 22px; border-bottom:1px solid var(--line);
+           position:sticky; top:0; background:rgba(11,15,20,.94); backdrop-filter:blur(6px); z-index:5; }
+  h1 { font-size:18px; margin:0; letter-spacing:.5px; }
+  h1 span { color:var(--accent); }
+  #status { color:var(--dim); font-size:12px; margin-left:auto; }
+  main { padding:18px 22px 40px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; margin-bottom:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card b { display:block; font-size:22px; margin-top:4px; }
+  .card small { color:var(--dim); text-transform:uppercase; letter-spacing:.8px; font-size:10px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line);
+          border-radius:10px; overflow:hidden; }
+  th, td { padding:10px 12px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.8px; }
+  tr:last-child td { border-bottom:0; }
+  .score { display:flex; align-items:center; gap:8px; min-width:120px; }
+  .bar { height:6px; background:#1f2a36; border-radius:3px; width:70px; overflow:hidden; }
+  .bar i { display:block; height:100%; }
+  .chip { padding:2px 8px; border-radius:999px; font-size:11px; border:1px solid; }
+  .WATCH { color:var(--watch); border-color:var(--watch); }
+  .CAUTION { color:var(--caution); border-color:var(--caution); }
+  .HIGH_RISK { color:var(--high); border-color:var(--high); }
+  .AVOID { color:var(--avoid); border-color:var(--avoid); }
+  .act { font-weight:600; }
+  .act.PAPER_BUY { color:var(--watch); } .act.WATCH { color:var(--caution); }
+  .act.IGNORE { color:var(--dim); } .act.BLOCKED { color:var(--avoid); }
+  .mint { color:var(--dim); font-size:11px; }
+  .reasons { color:var(--dim); font-size:11px; margin-top:3px; }
+  details summary { cursor:pointer; color:var(--accent); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tail<span>Hound</span></h1>
+  <div style="color:var(--dim);font-size:12px">CoinGecko + Solana long-tail radar</div>
+  <div id="status">loading…</div>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><small>candidates</small><b id="c-count">–</b></div>
+    <div class="card"><small>avg score</small><b id="c-avg">–</b></div>
+    <div class="card"><small>paper-buy</small><b id="c-buy">–</b></div>
+    <div class="card"><small>blocked (authority)</small><b id="c-blocked">–</b></div>
+    <div class="card"><small>total liquidity</small><b id="c-liq">–</b></div>
+  </div>
+  <table>
+    <thead><tr>
+      <th>token</th><th>score</th><th>band</th><th>decision</th>
+      <th>liquidity</th><th>vol 24h</th><th>exit impact</th><th>on-chain</th>
+    </tr></thead>
+    <tbody id="rows"><tr><td colspan="8" style="color:var(--dim)">waiting for first scan…</td></tr></tbody>
+  </table>
+</main>
+<script>
+const money = n => n == null ? "–" : "$" + Number(n).toLocaleString(undefined,{maximumFractionDigits:0});
+const color = s => s >= 75 ? "var(--watch)" : s >= 55 ? "var(--caution)" : s >= 35 ? "var(--high)" : "var(--avoid)";
+
+async function load() {
+  const st = document.getElementById("status");
+  try {
+    const r = await fetch("/api/candidates");
+    const d = await r.json();
+    const rows = d.candidates || [];
+    st.textContent = (d.error ? "error: " + d.error : `${rows.length} candidates · updated `
+       + (d.updated ? new Date(d.updated*1000).toLocaleTimeString() : "–"))
+       + (d.running ? " · scanning…" : "");
+    const tb = document.getElementById("rows");
+    if (!rows.length) { tb.innerHTML = `<tr><td colspan="8" style="color:var(--dim)">no candidates yet</td></tr>`; return; }
+    tb.innerHTML = rows.map(c => {
+      const v = c.verdict || {}, m = v.metrics || {}, dec = c.decision || {}, oc = c.onchain || {};
+      const score = v.score ?? 0;
+      const auth = oc.mint_authority ? "mint✗" : "mint✓";
+      const freeze = oc.freeze_authority ? "freeze✗" : "freeze✓";
+      const conc = (oc.holder_concentration || {}).top10_pct;
+      return `<tr>
+        <td><b>${c.symbol || "?"}</b><div class="mint">${(c.mint||"").slice(0,10)}…</div>
+            <div class="reasons">${(v.reasons||[]).slice(0,2).join(" · ")}</div></td>
+        <td><div class="score"><span style="color:${color(score)}">${score}</span>
+            <span class="bar"><i style="width:${Math.min(score,100)}%;background:${color(score)}"></i></span></div></td>
+        <td><span class="chip ${v.band}">${v.band || "?"}</span></td>
+        <td class="act ${dec.action}">${dec.action || "?"}<div class="reasons">${dec.size_usd ? "$"+dec.size_usd : ""}</div></td>
+        <td>${money(m.liquidity_usd)}</td>
+        <td>${money(m.volume_24h_usd)}</td>
+        <td>${m.price_impact_pct == null ? "–" : m.price_impact_pct + "%"}</td>
+        <td>${auth} · ${freeze}${conc != null ? ` · top10 ${conc}%` : ""}</td>
+      </tr>`;
+    }).join("");
+    const avg = rows.length ? (rows.reduce((a,c)=>a+((c.verdict||{}).score||0),0)/rows.length).toFixed(1) : "–";
+    document.getElementById("c-count").textContent = rows.length;
+    document.getElementById("c-avg").textContent = avg;
+    document.getElementById("c-buy").textContent = rows.filter(c=>(c.decision||{}).action==="PAPER_BUY").length;
+    document.getElementById("c-blocked").textContent = rows.filter(c=>(c.decision||{}).action==="BLOCKED").length;
+    document.getElementById("c-liq").textContent = money(rows.reduce((a,c)=>a+((c.verdict||{}).metrics||{}).liquidity_usd || 0,0));
+  } catch (e) { st.textContent = "fetch error: " + e; }
+}
+load(); setInterval(load, 20000);
+</script>
+</body>
+</html>

@@ -1,0 +1,167 @@
+"""TailHound CLI.
+
+    python -m tailhound.cli doctor
+    python -m tailhound.cli scan --pages 2 --limit 10 --out candidates.json
+    python -m tailhound.cli inspect <mint>
+    python -m tailhound.cli serve --port 8787
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from .agent import Agent
+from .chain import SolanaClient
+from .gecko import GeckoClient
+from .hunts import _VerdictShim, enrich, hunt, verdict_for
+from .jupiter import Jupiter
+from .notify import send
+
+
+def cmd_doctor(_: argparse.Namespace) -> int:
+    ok = True
+    g = GeckoClient()
+    try:
+        print("coingecko ping:", g.ping())
+    except Exception as e:                                    # noqa: BLE001
+        ok = False
+        print("coingecko FAIL:", e)
+    try:
+        print(f"coingecko coins/list: {len(g.coins_list())} coins")
+    except Exception as e:                                    # noqa: BLE001
+        ok = False
+        print("coins/list FAIL:", e)
+    try:
+        print(f"geckoterminal new_pools: {len(g.new_pools('solana', 1))} pools")
+    except Exception as e:                                    # noqa: BLE001
+        ok = False
+        print("new_pools FAIL:", e)
+    try:
+        print("solana rpc:", SolanaClient().call("getHealth"))
+    except Exception as e:                                    # noqa: BLE001
+        ok = False
+        print("solana FAIL:", e)
+    try:
+        from .jupiter import USDC_MINT
+        print("jupiter route:", Jupiter().quote(USDC_MINT, "So11111111111111111111111111111111111111112", 1_000_000))
+    except Exception as e:                                    # noqa: BLE001
+        ok = False
+        print("jupiter FAIL:", e)
+    print("CG_API_KEY:", "set" if os.getenv("CG_API_KEY") else "not set (public tier)")
+    return 0 if ok else 1
+
+
+def cmd_scan(a: argparse.Namespace) -> int:
+    rows = hunt(pages=a.pages, limit=a.limit, probe_usd=a.probe_usd,
+                min_liquidity=a.min_liquidity, source=a.source)
+    if a.out:
+        with open(a.out, "w") as fh:
+            json.dump(rows, fh, indent=1)
+        print(f"\nwrote {len(rows)} candidates -> {a.out}")
+    else:
+        print(json.dumps(rows, indent=1)[:5000])
+    if a.notify:
+        for c in rows[:a.notify_limit]:
+            send(c, dry_run=a.notify_dry_run)
+    return 0
+
+
+def cmd_inspect(a: argparse.Namespace) -> int:
+    chain, jup = SolanaClient(), Jupiter()
+    agent = Agent(chain=chain, jupiter=jup)
+    cand: dict = {"mint": a.mint, "symbol": a.mint[:6], "source": "cli/inspect"}
+    try:
+        attrs = (GeckoClient().token_info(a.mint).get("data") or {}).get("attributes") or {}
+        cand.update({"symbol": attrs.get("symbol", cand["symbol"]),
+                     "price_usd": float(attrs.get("price_usd") or 0) or None,
+                     "fdv_usd": float(attrs.get("fdv_usd") or 0) or None,
+                     "liquidity_usd": float(attrs.get("total_reserve_in_usd") or 0) or None})
+    except Exception as e:                                    # noqa: BLE001
+        print("(token_info unavailable:", e, ")")
+    enrich(cand, agent, jup, chain, probe_usd=a.probe_usd)
+    cand["verdict"] = verdict_for(cand)
+    cand["decision"] = agent.decide(_VerdictShim(cand["verdict"]), cand).to_dict()
+    print(json.dumps(cand, indent=1))
+    return 0
+
+
+def cmd_paper(a: argparse.Namespace) -> int:
+    from .paper import record_decisions
+    rows = hunt(pages=a.pages, limit=a.limit, source=a.source, verbose=True)
+    n = record_decisions(rows)
+    buys = [c for c in rows if (c.get("decision") or {}).get("action") == "PAPER_BUY"]
+    print(f"\njurnal: {n} keputusan ditulis, {len(buys)} posisi paper dibuka")
+    return 0
+
+
+def cmd_pnl(a: argparse.Namespace) -> int:
+    from .paper import load, mark_to_market
+    from .gecko import GeckoClient
+    open_mints = {r["mint"] for r in load() if r.get("action") == "PAPER_BUY"}
+    g = GeckoClient()
+    prices: dict[str, float] = {}
+    for m in list(open_mints)[:20]:
+        try:
+            attrs = (g.token_info(m).get("data") or {}).get("attributes") or {}
+            px = float(attrs.get("price_usd") or 0)
+            if px:
+                prices[m] = px
+        except Exception:                                     # noqa: BLE001
+            pass
+    port = mark_to_market(prices)
+    print(json.dumps(port, indent=1))
+    return 0
+
+
+def cmd_serve(a: argparse.Namespace) -> int:
+    from .server import serve
+    serve(port=a.port, refresh=a.refresh, source=a.source, min_liquidity=a.min_liquidity)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="tailhound", description="Hunt the long tail on Solana")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("doctor", help="check CoinGecko / Solana / Jupiter").set_defaults(fn=cmd_doctor)
+
+    s = sub.add_parser("scan", help="discover + score new long-tail pools")
+    s.add_argument("--pages", type=int, default=1)
+    s.add_argument("--limit", type=int, default=12)
+    s.add_argument("--probe-usd", type=float, default=100.0)
+    s.add_argument("--min-liquidity", type=float, default=0.0)
+    s.add_argument("--source", choices=["new", "trending"], default="new")
+    s.add_argument("--out", type=str, default=None)
+    s.add_argument("--notify", action="store_true")
+    s.add_argument("--notify-limit", type=int, default=3)
+    s.add_argument("--notify-dry-run", action="store_true", default=True)
+    s.set_defaults(fn=cmd_scan)
+
+    i = sub.add_parser("inspect", help="deep-dive a single mint")
+    i.add_argument("mint")
+    i.add_argument("--probe-usd", type=float, default=100.0)
+    i.set_defaults(fn=cmd_inspect)
+
+    pp = sub.add_parser("paper", help="scan and record agent decisions in the paper ledger")
+    pp.add_argument("--pages", type=int, default=1)
+    pp.add_argument("--limit", type=int, default=8)
+    pp.add_argument("--source", choices=["new", "trending"], default="trending")
+    pp.set_defaults(fn=cmd_paper)
+
+    pn = sub.add_parser("pnl", help="mark the paper portfolio to market")
+    pn.set_defaults(fn=cmd_pnl)
+
+    v = sub.add_parser("serve", help="serve the dashboard")
+    v.add_argument("--port", type=int, default=8787)
+    v.add_argument("--refresh", type=int, default=180, help="cache seconds")
+    v.add_argument("--source", choices=["new", "trending"], default="trending")
+    v.add_argument("--min-liquidity", type=float, default=15000.0)
+    v.set_defaults(fn=cmd_serve)
+
+    args = p.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
