@@ -113,7 +113,7 @@ def cmd_paper(a: argparse.Namespace) -> int:
                 holder_budget=a.holder_budget)
     n = record_decisions(rows)
     buys = [c for c in rows if (c.get("decision") or {}).get("action") == "PAPER_BUY"]
-    print(f"\njurnal: {n} keputusan ditulis, {len(buys)} posisi paper dibuka")
+    print(f"\njournal: {n} decisions written, {len(buys)} paper positions opened")
     return 0
 
 
