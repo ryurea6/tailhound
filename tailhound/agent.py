@@ -58,22 +58,29 @@ class Policy:
     def decide(self, verdict: Verdict) -> Decision:
         m = verdict.metrics
         blockers: list[str] = []
+        if verdict.band == "UNKNOWN" or m.get("enrichment_failed"):
+            return Decision("SKIPPED", 0.0, "no decision: data unavailable",
+                            blockers=["enrichment failed"])
         if m.get("exit_measurable") is False:
             return Decision("BLOCKED", 0.0,
                             "hard stop: exit depth not measurable (no route/price)",
                             blockers=["unmeasurable exit"])
-        if verdict.band == "AVOID":
-            return Decision("IGNORE", 0.0,
-                            f"score {verdict.score}: " + "; ".join(verdict.reasons[:3]), blockers=blockers)
-        if m.get("mint_authority"):
+        # Blockers are checked before the score band: a token with a live mint
+        # authority used to be reported as "IGNORE" whenever its score was low,
+        # which hid the actual reason it must never be traded.
+        if m.get("mint_authority") and m.get("mint_authority") != "unknown":
             blockers.append("mint authority live")
-        if m.get("freeze_authority"):
+        if m.get("freeze_authority") and m.get("freeze_authority") != "unknown":
             blockers.append("freeze authority live")
         if m.get("transfer_fee"):
             blockers.append("transfer-fee extension")
         if blockers:
             return Decision("BLOCKED", 0.0,
                             "hard stop: " + ", ".join(blockers), blockers=blockers)
+        if verdict.band == "AVOID":
+            return Decision("IGNORE", 0.0,
+                            f"score {verdict.score}: " + "; ".join(verdict.reasons[:3]),
+                            blockers=blockers)
         if verdict.score >= self.min_score:
             return Decision("PAPER_BUY", self.size_for(verdict),
                             f"score {verdict.score} in band {verdict.band}")
@@ -97,14 +104,22 @@ class Agent:
         return self.jupiter.depth(mint, size_usd=size_usd,
                                   price_usd=price_usd, decimals=decimals)
 
-    def tool_onchain(self, mint: str) -> dict:
+    def tool_onchain(self, mint: str, pool_address: str | None = None,
+                     holders: bool = True) -> dict:
         out: dict[str, Any] = {}
         try:
             out["mint"] = self.chain.mint_info(mint)
         except Exception as e:                      # noqa: BLE001 - reported, not swallowed
             out["mint_error"] = str(e)
+        if not holders:
+            # free-tier RPC has a small per-window quota for the holder table; a
+            # scan that spends it here leaves later tokens unmeasured. Deferred
+            # tokens are scored as unknown and filled in on the next scan.
+            out["concentration_deferred"] = True
+            return out
         try:
-            out["concentration"] = self.chain.holder_concentration(mint)
+            out["concentration"] = self.chain.holder_concentration(
+                mint, pool_address=pool_address)
         except Exception as e:                      # noqa: BLE001
             out["concentration_error"] = str(e)
         return out

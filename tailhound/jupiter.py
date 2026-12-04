@@ -7,8 +7,6 @@ is broadcast unless the caller explicitly asks for it (dry-run by default).
 from __future__ import annotations
 
 import os
-from typing import Any
-
 import requests
 
 JUP_BASE = os.getenv("JUPITER_BASE", "https://lite-api.jup.ag/swap/v1")

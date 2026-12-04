@@ -45,7 +45,13 @@ def cmd_doctor(_: argparse.Namespace) -> int:
         print("solana FAIL:", e)
     try:
         from .jupiter import USDC_MINT
-        print("jupiter route:", Jupiter().quote(USDC_MINT, "So11111111111111111111111111111111111111112", 1_000_000))
+        q = Jupiter().quote(USDC_MINT, "So11111111111111111111111111111111111111112", 1_000_000)
+        if "error" in q:
+            raise RuntimeError(q["error"])
+        route = [p["swapInfo"]["label"] for p in q.get("routePlan", [])]
+        impact = float(q.get("priceImpactPct") or 0) * 100
+        print(f"jupiter route: ok ({', '.join(route) or 'no route'}, "
+              f"$1 → {int(q.get('outAmount', 0)) / 1e9:.6f} SOL, impact {impact:.4f}%)")
     except Exception as e:                                    # noqa: BLE001
         ok = False
         print("jupiter FAIL:", e)
@@ -55,7 +61,8 @@ def cmd_doctor(_: argparse.Namespace) -> int:
 
 def cmd_scan(a: argparse.Namespace) -> int:
     rows = hunt(pages=a.pages, limit=a.limit, probe_usd=a.probe_usd,
-                min_liquidity=a.min_liquidity, source=a.source)
+                min_liquidity=a.min_liquidity, source=a.source,
+                holder_budget=a.holder_budget)
     if a.out:
         with open(a.out, "w") as fh:
             json.dump(rows, fh, indent=1)
@@ -63,8 +70,12 @@ def cmd_scan(a: argparse.Namespace) -> int:
     else:
         print(json.dumps(rows, indent=1)[:5000])
     if a.notify:
-        for c in rows[:a.notify_limit]:
-            send(c, dry_run=not a.notify_live)
+        actionable = [c for c in rows
+                      if (c.get("decision") or {}).get("action") in ("PAPER_BUY", "BLOCKED", "WATCH")]
+        for c in actionable[:a.notify_limit]:
+            res = send(c, dry_run=not a.notify_live)
+            if not a.notify_live and res.get("reason") != "dry-run":
+                print("  notify failed:", res, file=sys.stderr)
     return 0
 
 
@@ -80,6 +91,15 @@ def cmd_inspect(a: argparse.Namespace) -> int:
                      "liquidity_usd": float(attrs.get("total_reserve_in_usd") or 0) or None})
     except Exception as e:                                    # noqa: BLE001
         print("(token_info unavailable:", e, ")")
+    # the deepest pool for this mint, so the LP vault can be excluded from top-10
+    try:
+        pools = GeckoClient().token_pools(a.mint)
+        best = max(pools, key=lambda p: float(
+            ((p.get("attributes") or {}).get("reserve_in_usd") or 0) or 0), default=None)
+        if best:
+            cand["pool_address"] = (best.get("attributes") or {}).get("address")
+    except Exception as e:                                    # noqa: BLE001
+        print("(token_pools unavailable:", e, ")")
     enrich(cand, agent, jup, chain, probe_usd=a.probe_usd)
     cand["verdict"] = verdict_for(cand)
     cand["decision"] = agent.decide(_VerdictShim(cand["verdict"]), cand).to_dict()
@@ -89,7 +109,8 @@ def cmd_inspect(a: argparse.Namespace) -> int:
 
 def cmd_paper(a: argparse.Namespace) -> int:
     from .paper import record_decisions
-    rows = hunt(pages=a.pages, limit=a.limit, source=a.source, verbose=True)
+    rows = hunt(pages=a.pages, limit=a.limit, source=a.source, verbose=True,
+                holder_budget=a.holder_budget)
     n = record_decisions(rows)
     buys = [c for c in rows if (c.get("decision") or {}).get("action") == "PAPER_BUY"]
     print(f"\njurnal: {n} keputusan ditulis, {len(buys)} posisi paper dibuka")
@@ -97,12 +118,21 @@ def cmd_paper(a: argparse.Namespace) -> int:
 
 
 def cmd_pnl(a: argparse.Namespace) -> int:
-    from .paper import load, mark_to_market
+    from .paper import close_position, mark_to_market, open_mints
     from .gecko import GeckoClient
-    open_mints = {r["mint"] for r in load() if r.get("action") == "PAPER_BUY"}
+
+    if a.close:
+        rec = close_position(a.close, a.close_price)
+        if not rec:
+            print(f"no open paper position for {a.close}")
+            return 1
+        print(json.dumps(rec, indent=1))
+        return 0
+
+    held = open_mints()                     # excludes mints that already have a CLOSE
     g = GeckoClient()
     prices: dict[str, float] = {}
-    for m in list(open_mints)[:20]:
+    for m in sorted(held):
         try:
             attrs = (g.token_info(m).get("data") or {}).get("attributes") or {}
             px = float(attrs.get("price_usd") or 0)
@@ -117,7 +147,9 @@ def cmd_pnl(a: argparse.Namespace) -> int:
 
 def cmd_serve(a: argparse.Namespace) -> int:
     from .server import serve
-    serve(port=a.port, refresh=a.refresh, source=a.source, min_liquidity=a.min_liquidity)
+    serve(port=a.port, refresh=a.refresh, source=a.source,
+          min_liquidity=a.min_liquidity, host=a.host,
+          pages=a.pages, limit=a.limit, holder_budget=a.holder_budget)
     return 0
 
 
@@ -132,6 +164,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--probe-usd", type=float, default=100.0)
     s.add_argument("--min-liquidity", type=float, default=0.0)
     s.add_argument("--source", choices=["new", "trending"], default="new")
+    s.add_argument("--holder-budget", type=int, default=6,
+                   help="getProgramAccounts calls per scan (free RPC allows a few)")
     s.add_argument("--out", type=str, default=None)
     s.add_argument("--notify", action="store_true")
     s.add_argument("--notify-limit", type=int, default=3)
@@ -148,14 +182,21 @@ def main(argv: list[str] | None = None) -> int:
     pp.add_argument("--pages", type=int, default=1)
     pp.add_argument("--limit", type=int, default=8)
     pp.add_argument("--source", choices=["new", "trending"], default="trending")
+    pp.add_argument("--holder-budget", type=int, default=6)
     pp.set_defaults(fn=cmd_paper)
 
     pn = sub.add_parser("pnl", help="mark the paper portfolio to market")
+    pn.add_argument("--close", type=str, default=None, help="mint to close")
+    pn.add_argument("--close-price", type=float, default=None)
     pn.set_defaults(fn=cmd_pnl)
 
     v = sub.add_parser("serve", help="serve the dashboard")
     v.add_argument("--port", type=int, default=8787)
+    v.add_argument("--host", type=str, default="0.0.0.0")
     v.add_argument("--refresh", type=int, default=180, help="cache seconds")
+    v.add_argument("--pages", type=int, default=1)
+    v.add_argument("--limit", type=int, default=12)
+    v.add_argument("--holder-budget", type=int, default=6)
     v.add_argument("--source", choices=["new", "trending"], default="trending")
     v.add_argument("--min-liquidity", type=float, default=15000.0)
     v.set_defaults(fn=cmd_serve)

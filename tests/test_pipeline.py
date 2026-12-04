@@ -1,5 +1,3 @@
-import datetime as dt
-
 from tailhound.hunts import _age_hours, pool_to_candidate
 
 POOL = {

@@ -27,15 +27,22 @@ def _append(rec: dict, ledger: str | None = None) -> None:
 
 
 def load(ledger: str | None = None) -> list[dict]:
+    """Read the journal. A half-written line must not take the whole ledger down."""
     path = _path(ledger)
     if not os.path.exists(path):
         return []
-    out = []
+    out: list[dict] = []
     with open(path) as fh:
         for line in fh:
             line = line.strip()
-            if line:
-                out.append(json.loads(line))
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                out.append(rec)
     return out
 
 
@@ -61,6 +68,8 @@ def record_decisions(candidates: list[dict], ledger: str | None = None) -> int:
     for c in candidates:
         dec = c.get("decision") or {}
         v = c.get("verdict") or {}
+        if not dec.get("action"):
+            continue                              # nothing was decided, nothing to log
         rec = {"ts": time.time(), "mint": c.get("mint"), "symbol": c.get("symbol"),
                "action": dec.get("action"), "size_usd": dec.get("size_usd") or 0,
                "score": v.get("score"), "band": v.get("band"),
@@ -75,29 +84,62 @@ def record_decisions(candidates: list[dict], ledger: str | None = None) -> int:
     return n
 
 
+def close_position(mint: str, price_usd: float, ledger: str | None = None,
+                   reason: str = "manual") -> dict | None:
+    """Close an open paper position at `price_usd` and write the CLOSE record.
+
+    Without this the journal could open positions but never realise a P&L, so the
+    `pnl` command always reported 0.00 realised no matter what the market did.
+    """
+    if not price_usd or price_usd <= 0:
+        raise ValueError("price_usd required to close a position")
+    entry = None
+    for r in load(ledger):
+        if r.get("mint") == mint and r.get("action") == "PAPER_BUY":
+            entry = r
+        elif r.get("mint") == mint and r.get("action") == "CLOSE":
+            entry = None
+    if entry is None:
+        return None
+    qty = (entry.get("size_usd") or 0) / entry["price_usd"]
+    rec = {"ts": time.time(), "mint": mint, "symbol": entry.get("symbol"),
+           "action": "CLOSE", "price_usd": price_usd, "reason": reason,
+           "pnl_usd": round(qty * price_usd - (entry.get("size_usd") or 0), 4)}
+    _append(rec, ledger)
+    return rec
+
+
 def mark_to_market(prices: dict[str, float], ledger: str | None = None) -> dict[str, Any]:
-    """Re-price open paper positions with a {mint: price} map."""
+    """Re-price open paper positions with a {mint: price} map.
+
+    A position with no price is reported as unpriced, never as flat: pretending a
+    missing quote means "no change" made the portfolio look calmer than it was.
+    """
     recs = load(ledger)
     opened: dict[str, dict] = {}
     realised = 0.0
     for r in recs:
-        if r["action"] == "PAPER_BUY" and r.get("price_usd"):
-            opened[r["mint"]] = r
-        elif r["action"] == "CLOSE" and r["mint"] in opened and r.get("price_usd"):
+        if r.get("action") == "PAPER_BUY" and r.get("price_usd"):
+            opened[r.get("mint")] = r
+        elif r.get("action") == "CLOSE" and r.get("mint") in opened and r.get("price_usd"):
             e = opened.pop(r["mint"])
             qty = e["size_usd"] / e["price_usd"]
             realised += qty * r["price_usd"] - e["size_usd"]
-    rows, unrealised, cost = [], 0.0, 0.0
+    rows, unrealised, cost, unpriced = [], 0.0, 0.0, 0
     for mint, e in opened.items():
         px = prices.get(mint)
         qty = e["size_usd"] / e["price_usd"]
-        value = qty * px if px else e["size_usd"]
         cost += e["size_usd"]
-        unrealised += value - e["size_usd"]
-        rows.append({"mint": mint, "symbol": e["symbol"], "entry": e["price_usd"],
+        if px:
+            value = qty * px
+            unrealised += value - e["size_usd"]
+            pnl, pnl_pct = round(value - e["size_usd"], 4), round(100 * (value / e["size_usd"] - 1), 2)
+        else:
+            unpriced += 1
+            pnl, pnl_pct = None, None
+        rows.append({"mint": mint, "symbol": e.get("symbol"), "entry": e["price_usd"],
                      "mark": px, "size_usd": e["size_usd"],
-                     "pnl_usd": round(value - e["size_usd"], 4),
-                     "pnl_pct": round(100 * (value / e["size_usd"] - 1), 2) if px else None})
+                     "pnl_usd": pnl, "pnl_pct": pnl_pct, "priced": bool(px)})
     return {"open_positions": rows, "realised_usd": round(realised, 4),
             "unrealised_usd": round(unrealised, 4), "cost_basis_usd": round(cost, 2),
-            "decisions": len(recs)}
+            "unpriced_positions": unpriced, "decisions": len(recs)}
