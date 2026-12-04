@@ -1,0 +1,17 @@
+name: rpc-probe
+
+# Manual diagnostic: which RPC methods a clean network (GH runner) can actually
+# reach, and what the top-10 token accounts really are. Reproducible evidence for
+# the holder-concentration limitation documented in the README.
+on: [workflow_dispatch]
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install requests
+      - name: probe
+        run: python docs/probe_rpc.py
